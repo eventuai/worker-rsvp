@@ -36,7 +36,7 @@ table.info td{padding:.15rem .75rem .15rem 0;vertical-align:top}
 .qr{text-align:center;margin:1.5rem 0}
 .qr svg{border:1px solid #e5e7eb;border-radius:.5rem}
 .required-note{color:#6b7280;font-size:.85rem;margin-top:1rem}
-.actions{display:flex;gap:.75rem;margin-top:1.5rem}
+.actions{display:flex;align-items:center;gap:.75rem;margin-top:1.5rem}
 button{border:0;border-radius:3px;padding:10px 25px;font:inherit;font-size:13px;font-weight:400;line-height:1.2;cursor:pointer}
 .yes{background:var(--edm-button-color,#333333);color:var(--edm-button-text-color,#FFFFFF)}
 .no{background:none;color:#6b7280;text-decoration:underline}
@@ -90,7 +90,7 @@ button{border:0;border-radius:3px;padding:10px 25px;font:inherit;font-size:13px;
       {% render 'public/rsvp-public-form', block: publicFormBlock %}
       <div class="required-note">* required</div>
       {% endif %}
-    {% else %}
+    {% elsif declineOnly != true %}
       <label>Additional guests</label>
       <input type="number" min="0" name="plus_guests" value="{{ plusGuests | escape }}">
       <label>Message (optional)</label>
@@ -98,10 +98,15 @@ button{border:0;border-radius:3px;padding:10px 25px;font:inherit;font-size:13px;
     {% endif %}
 
     <div class="actions">
+      {% if declineOnly %}
+      <button class="yes" name="status" value="declined" type="submit">{{ declineLabel | escape }}</button>
+      <a class="no" href="{{ formHref | escape }}">{{ acceptLabel | default: 'Accept' | escape }}</a>
+      {% else %}
       <button class="yes" name="status" value="confirmed" type="submit">{{ acceptLabel | default: 'Accept' | escape }}</button>
       {% unless hideDecline %}
-      <button class="no" name="status" value="declined" type="submit">Decline</button>
+      <button class="no" name="status" value="declined" type="submit">{{ declineLabel | default: 'Decline' | escape }}</button>
       {% endunless %}
+      {% endif %}
     </div>
   </form>
 </main>

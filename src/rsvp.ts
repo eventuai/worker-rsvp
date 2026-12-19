@@ -185,7 +185,10 @@ async function rsvpForm(env: RsvpEnv, url: URL, context: FormContext): Promise<R
   const openedFromEdm = !!url.searchParams.get('edm');
   const edmLect = edm?.lect ?? {};
   const answers = submittedAnswers(latest);
-  const formBlocks = edm
+  // The email's Decline button opens a one-button page. Opening it records
+  // nothing: mail scanners follow links, so the guest has to confirm.
+  const declineOnly = url.searchParams.get('decline') === 'true';
+  const formBlocks = edm && !declineOnly
     ? await formBlockVMs(env, edm, event, guest, listId, language, personalize, { answers })
     : [];
   const meals = formBlocks.filter((block) => block.type === 'rsvp-meal-preferences');
@@ -200,6 +203,9 @@ async function rsvpForm(env: RsvpEnv, url: URL, context: FormContext): Promise<R
     status: attr(guest.lect, 'status'),
     plusGuests: latest ? String(latest.plus_guests ?? '0') : attr(guest.lect, 'plus_guests') || '0',
     message: latest ? String(latest.message ?? '') : '',
+    declineOnly,
+    formHref: action,
+    declineLabel: localized(edmLect, 'rsvp_form_decline_button', language) || 'Decline',
     answers,
     subject: personalize(localized(edmLect, 'subject', language)),
     heading: personalize(localized(edmLect, 'heading', language)),
@@ -286,6 +292,7 @@ async function previewRsvpForm(
     blocks: formBlocks,
     meals,
     hasMeals: meals.length > 0,
+    declineLabel: localized(edmLect, 'rsvp_form_decline_button', language) || 'Decline',
     preview: true,
     previewName: edm.name,
     registrationHref: url.pathname.replace(/\/preview\/?$/, ''),

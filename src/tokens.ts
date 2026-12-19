@@ -7,6 +7,7 @@
 // ============================================================
 
 import { attr, localized, type CmsPage } from './cms';
+import { salutation } from './salutation';
 
 const DEFAULT_NAME = 'Guest';
 const DEFAULT_ZH_HANT_NAME = '貴賓';
@@ -23,6 +24,7 @@ export function guestTokens(guest: CmsPage): Record<string, string> {
     : language.toLowerCase().startsWith('zh-hans')
       ? zhHansName
       : enName || zhHantName;
+  const prefix = attr(guest.lect, 'prefix');
   const tokens: Record<string, string> = {
     language,
     view_id: String(guest.id),
@@ -33,9 +35,9 @@ export function guestTokens(guest: CmsPage): Record<string, string> {
     zh_hant_name: zhHantName,
     zh_hans_name: zhHansName,
     prefer_name: preferName,
-    salutation: attr(guest.lect, 'prefix'),
-    zh_hant_salutation: attr(guest.lect, 'prefix'),
-    zh_hans_salutation: attr(guest.lect, 'prefix'),
+    salutation: salutation(prefix, language),
+    zh_hant_salutation: salutation(prefix, 'zh-hant'),
+    zh_hans_salutation: salutation(prefix, 'zh-hans'),
     company: attr(guest.lect, 'organization'),
     organization: attr(guest.lect, 'organization'),
     title: attr(guest.lect, 'job_title'),

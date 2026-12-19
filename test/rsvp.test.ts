@@ -319,6 +319,36 @@ function noCmsFetch(): void {
 }
 
 describe('public RSVP form (EDM-driven, published data)', () => {
+  it('opens a one-button decline page without recording a response', async () => {
+    noCmsFetch();
+    const pages = seed();
+    Object.assign(pages.find((page) => page.id === 30)!.lect!, { rsvp_form_decline_button: { en: 'Cannot come' } });
+    const db = publishedDb(pages);
+    const path = `${await signedPath()}?edm=30`;
+
+    const form = await (await site.fetch(request(path), env(db))).text();
+    expect(form).toContain('value="declined" type="submit">Cannot come</button>');
+
+    const html = await (await site.fetch(request(`${path}&decline=true`), env(db))).text();
+    expect(html).toContain('value="declined" type="submit">Cannot come</button>');
+    expect(html).not.toContain('value="confirmed"');
+    expect(html).not.toContain('Meal preference');
+    expect(html).toContain(`<a class="no" href="${path}">Count me in</a>`);
+    expect(db.inserts).toHaveLength(0);
+
+    const response = await site.fetch(request(path, { method: 'POST', body: new URLSearchParams({ status: 'declined' }) }), env(db));
+    expect(response.status).toBe(303);
+    expect(db.inserts[0].lect).toMatchObject({ status: 'declined' });
+  });
+
+  it('translates the salutation into the guest language', async () => {
+    noCmsFetch();
+    const pages = seed({ guestLect: { prefix: 'mr', zh_hant_name: '陳大文' } });
+    Object.assign(pages.find((page) => page.id === 30)!.lect!, { heading: { en: '{{salutation}} / {{zh_hant_name}}{{zh_hant_salutation}}' } });
+    const html = await (await site.fetch(request(await signedPath()), env(publishedDb(pages)))).text();
+    expect(html).toContain('Mr. / 陳大文先生');
+  });
+
   it('lists published events and public registration links on the homepage', async () => {
     noCmsFetch();
 
