@@ -2,7 +2,7 @@
 // Public RSVP form — EDM-block-driven, multilingual, published-data-only.
 //
 // Drives the Worker directly with a fake PUBLISHED_DB (the published D1's
-// `live_pages`) and a global fetch stub standing in for the Plugin API. GET
+// `pages`) and a global fetch stub standing in for the Plugin API. GET
 // requests must be satisfied ENTIRELY from the published DB; only the POST
 // submit may call the CMS (interim draft update, authenticated as the events
 // plugin).
@@ -50,7 +50,7 @@ interface SeedPage {
   lect?: Record<string, unknown>;
 }
 
-/** A live_pages INSERT recorded by the fake DB, decoded from src/submissions.ts bind order. */
+/** A pages INSERT recorded by the fake DB, decoded from src/submissions.ts bind order. */
 interface RecordedInsert {
   id: number;
   name: string;
@@ -88,7 +88,7 @@ function publishedDb(pages: SeedPage[]): FakePublishedDb {
     prepare(sql: string) {
       return {
         bind(...values: unknown[]) {
-          if (sql.trimStart().startsWith('INSERT INTO live_pages')) {
+          if (sql.trimStart().startsWith('INSERT INTO pages')) {
             return {
               async run() {
                 // Bind order in insertSubmission: id, name, slug, page_type, lect, page_id.

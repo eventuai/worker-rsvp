@@ -3,7 +3,7 @@
 // published D1 (PUBLISHED_DB, otherwise read-only; see published.ts).
 //
 // RSVP responses and public self-registrations are stored as insert-only rows
-// in `live_pages` with RSVP-specific page types:
+// in `pages` with RSVP-specific page types:
 //
 //   rsvp_response      — one row per submit; page_id = the guest's id
 //   rsvp_registration  — one row per signup;  page_id = the event's id
@@ -121,7 +121,7 @@ interface SubmissionRow {
 
 async function insertSubmission(db: D1Database, row: SubmissionRow): Promise<void> {
   await db.prepare(
-    `INSERT INTO live_pages (id, name, slug, weight, page_type, lect, page_id)
+    `INSERT INTO pages (id, name, slug, weight, page_type, lect, page_id)
      VALUES (?, ?, ?, 5, ?, ?, ?)`,
   )
     .bind(mintSubmissionId(), row.name, row.slug, row.pageType, JSON.stringify(row.lect), row.parentId)
@@ -131,7 +131,7 @@ async function insertSubmission(db: D1Database, row: SubmissionRow): Promise<voi
 /** Lect of the newest rsvp_response row for a guest, or null when none exists. */
 export async function latestResponse(db: D1Database, guestId: number): Promise<Record<string, unknown> | null> {
   const row = await db.prepare(
-    `SELECT lect FROM live_pages
+    `SELECT lect FROM pages
      WHERE page_type = ? AND page_id = ?
      ORDER BY created_at DESC, id ASC
      LIMIT 1`,

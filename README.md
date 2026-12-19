@@ -8,7 +8,7 @@ and publishes the content and mints the signed links; this Worker serves them.
 
 ```
 cms-plugin-events ──publish──▶ cms-published (D1) ──read──▶ worker-rsvp ──HTML──▶ guest
-        │                       live_pages
+        │                       pages
         └── mints signed links: {PUBLIC_BASE_URL}/{lang}/rsvp/{event}/{list}/{guest}/{sig}?edm={edm}
 ```
 
@@ -31,7 +31,7 @@ and a signed check-in QR resolved by `cms-plugin-checkin`.
 ## Security / data posture
 
 - **Published data only on GET** — event/list/guest/EDM come from `PUBLISHED_DB`
-  (`live_pages`, parameterized SELECTs in `src/published.ts`); unpublished
+  (`pages`, parameterized SELECTs in `src/published.ts`); unpublished
   content is simply invisible. No draft/Plugin API reads on the public path.
 - **No cookies or sessions** — guest identity comes solely from the HMAC-signed
   link, verified with `EVENTS_SIGN_KEY` (a copy of `cms-plugin-events`'

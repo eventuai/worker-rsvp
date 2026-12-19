@@ -2,7 +2,7 @@
 // Public RSVP form — the whole site.
 //
 // Reads ONLY published content: the event / mail_list / guest / edm pages come
-// from the CMS's published D1 (`live_pages`, see src/published.ts) — unpublished
+// from the CMS's published D1 (`pages`, see src/published.ts) — unpublished
 // content is simply not visible here. The form itself is built from the Event's
 // shared RSVP blocks followed by the EDM's `rsvp-*` content blocks (meal
 // preferences, plus-one, travel/hotel, pickup, custom inputs, …), localized per

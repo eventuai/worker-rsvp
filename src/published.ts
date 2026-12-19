@@ -2,7 +2,7 @@
 // Published-content reader (worker-web pattern).
 //
 // The public RSVP form reads the SAME D1 database the CMS publishes to
-// (`cms-published` → `live_pages`), bound here as PUBLISHED_DB. This module
+// (`cms-published` → `pages`), bound here as PUBLISHED_DB. This module
 // only ever issues parameterized SELECTs; the schema is owned and migrated by
 // worker-cms. The binding's only writes live in src/submissions.ts —
 // insert-only rsvp_response / rsvp_registration rows with negative ids, per
@@ -39,7 +39,7 @@ const PAGE_COLUMNS =
 /** One published page by id, mapped to the CmsPage shape the lect helpers read. */
 export async function getPublishedPage(db: D1Database, id: number): Promise<CmsPage | null> {
   const row = await db
-    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages WHERE id = ? LIMIT 1`)
+    .prepare(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ? LIMIT 1`)
     .bind(id)
     .first<LivePageRow>();
   return row ? rowToPage(row) : null;
@@ -48,7 +48,7 @@ export async function getPublishedPage(db: D1Database, id: number): Promise<CmsP
 /** One published page by type + slug, used by public slug routes. */
 export async function getPublishedPageBySlug(db: D1Database, pageType: string, slug: string): Promise<CmsPage | null> {
   const row = await db
-    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages WHERE page_type = ? AND slug = ? LIMIT 1`)
+    .prepare(`SELECT ${PAGE_COLUMNS} FROM pages WHERE page_type = ? AND slug = ? LIMIT 1`)
     .bind(pageType, slug)
     .first<LivePageRow>();
   return row ? rowToPage(row) : null;
@@ -57,7 +57,7 @@ export async function getPublishedPageBySlug(db: D1Database, pageType: string, s
 /** Published pages by type for public listing pages. */
 export async function getPublishedPagesByType(db: D1Database, pageType: string): Promise<CmsPage[]> {
   const { results } = await db
-    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages WHERE page_type = ? ORDER BY weight ASC, name COLLATE NOCASE ASC`)
+    .prepare(`SELECT ${PAGE_COLUMNS} FROM pages WHERE page_type = ? ORDER BY weight ASC, name COLLATE NOCASE ASC`)
     .bind(pageType)
     .all<LivePageRow>();
   return results.map(rowToPage);
@@ -70,7 +70,7 @@ export async function getPublishedPages(db: D1Database, ids: number[]): Promise<
   if (!unique.length) return pages;
   const placeholders = unique.map(() => '?').join(', ');
   const { results } = await db
-    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages WHERE id IN (${placeholders})`)
+    .prepare(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id IN (${placeholders})`)
     .bind(...unique)
     .all<LivePageRow>();
   for (const row of results) pages.set(row.id, rowToPage(row));
