@@ -47,7 +47,7 @@ export async function handleUnsubscribe(request: Request, env: RsvpEnv, url: URL
       pluginId: EVENTS_PLUGIN_ID,
       fetcher: (input, init) => globalThis.fetch(input, init),
     });
-    await cms.update(guest.id, { lect: { not_send: '1' } });
+    await cms.update(guest.uuid, { lect: { not_send: '1' } });
     return page(env.VIEWS, guest, { done: true });
   }
 

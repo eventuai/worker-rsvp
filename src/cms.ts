@@ -69,8 +69,8 @@ export class CmsClient {
     return data.page;
   }
 
-  async update(id: number, input: Partial<CmsPageInput>): Promise<CmsPage | null> {
-    const data = await this.request<{ page?: CmsPage }>(this.url(`/__cms/pages/${id}`), {
+  async update(uuid: string, input: Partial<CmsPageInput>): Promise<CmsPage | null> {
+    const data = await this.request<{ page?: CmsPage }>(this.url(`/__cms/pages/${uuid}`), {
       method: 'PUT',
       body: JSON.stringify(input),
     });

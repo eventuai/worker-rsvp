@@ -133,7 +133,7 @@ export async function handleRsvp(request: Request, env: RsvpEnv, url: URL): Prom
   }
 
   if (request.method === 'POST') {
-    return submitRsvp(request, env, url, guest, event.id, list.id, linked, language, languagePrefix, responseState);
+    return submitRsvp(request, env, url, guest, event, list, linked, language, languagePrefix, responseState);
   }
 
   // Already responded → straight to thank-you, unless the guest allows refills.
@@ -143,7 +143,7 @@ export async function handleRsvp(request: Request, env: RsvpEnv, url: URL): Prom
     return guestThankYouRedirect(url, responseState.status);
   }
 
-  return rsvpForm(env, url, { event, list, guest, edm, eventId: event.id, listId: list.id, language, latest: responseState.latest });
+  return rsvpForm(env, url, { event, list, guest, edm, listId: list.uuid, language, latest: responseState.latest });
 }
 
 // ── EDM resolution ─────────────────────────────────────────────────────────────
@@ -179,8 +179,7 @@ interface FormContext {
   list: CmsPage;
   guest: CmsPage;
   edm: CmsPage | null;
-  eventId: number;
-  listId: number;
+  listId: string;
   language: string;
   latest: Record<string, unknown> | null;
 }
@@ -281,7 +280,7 @@ async function previewRsvpForm(
   const tokens = guestTokens(guest);
   const personalize = (value: string): string => (value ? applyTemplateTokens(value, tokens) : value);
   const edmLect = edm.lect ?? {};
-  const formBlocks = await formBlockVMs(env, edm, event, guest, 0, language, personalize, { preview: true });
+  const formBlocks = await formBlockVMs(env, edm, event, guest, '', language, personalize, { preview: true });
   const meals = formBlocks.filter((block) => block.type === 'rsvp-meal-preferences');
 
   return renderLiquid(env.VIEWS, '/templates/public-rsvp.liquid', {
@@ -342,7 +341,7 @@ async function publicRegistrationForm(
   const edmLect = edm.lect ?? {};
   const tokens = defaultGuestTokens(language);
   const personalize = (value: string): string => (value ? applyTemplateTokens(value, tokens) : value);
-  const formBlocks = await formBlockVMs(env, edm, event, null, 0, language, personalize, { publicRegistration: true });
+  const formBlocks = await formBlockVMs(env, edm, event, null, '', language, personalize, { publicRegistration: true });
   const publicFormBlock = formBlocks.find((block) => block.type === 'rsvp-public-form') ?? null;
   const edmBlocks = formBlocks.filter((block) => block.type !== 'rsvp-public-form');
   const meals = formBlocks.filter((block) => block.type === 'rsvp-meal-preferences');
@@ -428,7 +427,7 @@ async function formBlockVMs(
   edm: CmsPage,
   event: CmsPage,
   guest: CmsPage | null,
-  listId: number,
+  listId: string,
   language: string,
   personalize: (value: string) => string,
   options: { publicRegistration?: boolean; preview?: boolean; answers?: Record<string, string> } = {},
@@ -606,10 +605,10 @@ async function formBlockVMs(
         if (options.publicRegistration || options.preview || !guest) break;
         // Same signed check-in payload the events plugin's admin guest-QR view
         // mints, resolved by cms-plugin-checkin's /checkin/… routes.
-        const token = `${listId}.${guest.id}`;
+        const token = `${listId}.${guest.uuid}`;
         const sig = env.EVENTS_SIGN_KEY ? await signPayload(env.EVENTS_SIGN_KEY, token) : '';
         const base = (env.CHECKIN_BASE_URL ?? '').replace(/\/+$/, '');
-        const qrPayload = base && sig ? `${base}/checkin/${listId}/${guest.id}/${sig}` : `${token}.${sig}`;
+        const qrPayload = base && sig ? `${base}/checkin/${listId}/${guest.uuid}/${sig}` : `${token}.${sig}`;
         const size = Math.max(120, Number.parseInt(attr(block, 'size'), 10) || 200);
         vms.push({
           type,
@@ -719,8 +718,8 @@ async function submitRsvp(
   env: RsvpEnv,
   url: URL,
   guest: CmsPage,
-  eventId: number,
-  listId: number,
+  event: CmsPage,
+  list: CmsPage,
   linked: LinkedEdm,
   language: string,
   languagePrefix: string,
@@ -747,9 +746,9 @@ async function submitRsvp(
 
   await insertResponse(env.PUBLISHED_DB!, {
     guest,
-    eventId,
-    listId,
-    edmId: linked.page?.id ?? linked.ref,
+    event,
+    list,
+    edmId: linked.page?.uuid ?? linked.ref,
     status,
     plusGuests: Number.isFinite(plusGuests) ? plusGuests : 0,
     message,
@@ -816,7 +815,7 @@ async function submitPublicRegistration(
     .length;
   await insertRegistration(env.PUBLISHED_DB!, {
     event,
-    edmId: edm.id,
+    edmId: edm.uuid,
     fields: {
       name,
       firstName,

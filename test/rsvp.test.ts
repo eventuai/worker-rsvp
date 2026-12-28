@@ -11,6 +11,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { qrSvg } from '../src/qr';
 import { signPayload } from '../src/crypto';
 import worker from '../src/index';
 
@@ -53,12 +54,12 @@ interface SeedPage {
 
 /** A pages INSERT recorded by the fake DB, decoded from src/submissions.ts bind order. */
 interface RecordedInsert {
-  id: number;
   name: string;
   slug: string;
   page_type: string;
   lect: Record<string, unknown>;
   page_id: number | null;
+  parent_uuid: string;
 }
 
 type FakePublishedDb = D1Database & { inserts: RecordedInsert[] };
@@ -92,14 +93,15 @@ function publishedDb(pages: SeedPage[]): FakePublishedDb {
           if (sql.trimStart().startsWith('INSERT INTO pages')) {
             return {
               async run() {
-                // Bind order in insertSubmission: id, name, slug, page_type, lect, page_id.
+                // Bind order in insertSubmission: name, slug, page_type, lect, page_id, parent_uuid.
+                expect(sql).toContain('(name, slug, weight, page_type, lect, page_id, parent_uuid)');
                 inserts.push({
-                  id: values[0] as number,
-                  name: values[1] as string,
-                  slug: values[2] as string,
-                  page_type: values[3] as string,
-                  lect: JSON.parse(values[4] as string) as Record<string, unknown>,
-                  page_id: values[5] as number | null,
+                  name: values[0] as string,
+                  slug: values[1] as string,
+                  page_type: values[2] as string,
+                  lect: JSON.parse(values[3] as string) as Record<string, unknown>,
+                  page_id: values[4] as number | null,
+                  parent_uuid: values[5] as string,
                 });
                 return {};
               },
@@ -840,14 +842,13 @@ describe('public RSVP form (EDM-driven, published data)', () => {
 
     const row = db.inserts[0];
     expect(row.page_type).toBe('rsvp_response');
-    expect(row.id).toBeLessThan(0); // negative ids never collide with CMS page ids
-    expect(row.page_id).toBe(9); // points at the guest
+    expect(row).toMatchObject({ page_id: 9, parent_uuid: 'uuid-9' }); // points at the guest
     expect(row.lect).toMatchObject({
       _type: 'rsvp_response',
       status: 'confirmed',
       plus_guests: '1', // named companions counted
-      event_id: '7',
-      list_id: '8',
+      event_id: 'uuid-7',
+      list_id: 'uuid-8',
       answers: {
         'rsvp-plus-one-1:name': 'Grace Hopper',
         'rsvp-plus-one-1:organization': 'Navy',
@@ -945,12 +946,12 @@ describe('public RSVP form (EDM-driven, published data)', () => {
 
     const row = db.inserts[0];
     expect(row.page_type).toBe('rsvp_registration');
-    expect(row.id).toBeLessThan(0);
-    expect(row.page_id).toBe(7); // points at the event
+    expect(row).toMatchObject({ page_id: 7, parent_uuid: 'uuid-7' }); // points at the event
     expect(row.name).toBe('Grace Hopper');
     expect(row.lect).toMatchObject({
       _type: 'rsvp_registration',
-      event_id: '7',
+      event_id: 'uuid-7',
+      edm_id: 'uuid-30',
       name: 'Grace Hopper',
       first_name: 'Grace',
       last_name: 'Hopper',
@@ -1030,17 +1031,33 @@ describe('uuids beside ids', () => {
     expect((await site.fetch(request(await link(uuid(7), uuid(10), uuid(9))), env(db))).status).toBe(404);
   });
 
-  it('stores ids for a uuid link, which the events plugin still expects', async () => {
+  it.each([[7, 8, 9, 30], [uuid(7), uuid(8), uuid(9), uuid(30)]])('stores uuids for the link /rsvp/%s/%s/%s?edm=%s', async (event, list, guest, edm) => {
     noCmsFetch();
     const db = publishedDb(uuidSeed('uuid'));
-    const response = await site.fetch(request(`${await link(uuid(7), uuid(8), uuid(9))}?edm=${uuid(30)}`, {
+    const response = await site.fetch(request(`${await link(event, list, guest)}?edm=${edm}`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ status: 'confirmed' }),
     }), env(db));
     expect(response.status).toBe(303);
     expect(db.inserts).toHaveLength(1);
-    expect(db.inserts[0]).toMatchObject({ page_id: 9, lect: { event_id: '7', list_id: '8', edm_id: '30' } });
+    expect(db.inserts[0]).toMatchObject({
+      page_id: 9, parent_uuid: uuid(9),
+      lect: { guest_uuid: uuid(9), event_id: uuid(7), list_id: uuid(8), edm_id: uuid(30) },
+    });
+  });
+
+  it('shows a check-in code that names the list and the guest by uuid', async () => {
+    noCmsFetch();
+    const token = `${uuid(8)}.${uuid(9)}`;
+    const signature = await signPayload(SIGN_KEY, token);
+    const db = publishedDb(uuidSeed('id'));
+    // The longest address that is likely: the code must still fit.
+    const door = 'https://checkin.a-rather-long-company-name.example.com.hk';
+    const html = await (await site.fetch(request(await link(7, 8, 9)), { ...env(db), CHECKIN_BASE_URL: door })).text();
+    expect(html).toContain(qrSvg(`${door}/checkin/${uuid(8)}/${uuid(9)}/${signature}`, { size: 200 }));
+    expect(await (await site.fetch(request(await link(7, 8, 9)), { ...env(db), CHECKIN_BASE_URL: undefined })).text())
+      .toContain(qrSvg(`${token}.${signature}`, { size: 200 }));
   });
 
   it.each([['30', uuid(30)], [uuid(30), '30'], [uuid(30), uuid(30)]])('re-opens refill for eDM %s from ?edm=%s', async (scope, edm) => {
@@ -1099,7 +1116,7 @@ describe('EDM unsubscribe', () => {
     let presentedSecret: string | null | undefined;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input : input.url);
-      if (url.pathname === '/__cms/pages/9' && init?.method === 'PUT') {
+      if (url.pathname === '/__cms/pages/uuid-9' && init?.method === 'PUT') {
         updateBody = JSON.parse(String(init.body)) as Record<string, unknown>;
         presentedSecret = new Headers(init.headers).get('x-plugin-secret');
         return Response.json({ page: { id: 9 } });

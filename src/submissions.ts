@@ -5,17 +5,19 @@
 // RSVP responses and public self-registrations are stored as insert-only rows
 // in `pages` with RSVP-specific page types:
 //
-//   rsvp_response      — one row per submit; page_id = the guest's id
-//   rsvp_registration  — one row per signup;  page_id = the event's id
+//   rsvp_response      — one row per submit; its parent is the guest
+//   rsvp_registration  — one row per signup;  its parent is the event
 //
 // Ownership contract with worker-cms (its src/publish/README.md):
 //   - INSERT only — never UPDATE or DELETE, and never touch rows whose
 //     uuids the CMS minted, so a republish can never overwrite a response
 //     and a response can never corrupt published content.
-//   - ids are NEGATIVE (CMS page ids are positive, minted from the same
-//     timestamp formula — the sign makes a collision impossible).
-//   - uuids come from the table default; worker-cms treats any live-only uuid
-//     as a submission, mirrors it into draft, and fires `submission` hooks.
+//   - ids and uuids come from the table defaults. An id counts only inside this
+//     database, so `page_id` is the parent's id here, and `parent_uuid` and the
+//     lect name pages by uuid.
+//   - both page types must be on the CMS's list of submission types: that is how
+//     worker-cms knows the rows, mirrors them into draft, and fires `submission`
+//     hooks. (Rows from before that have a negative id.)
 // ============================================================
 
 import type { CmsPage } from './cms';
@@ -24,19 +26,10 @@ import type { PageRef } from './published';
 export const RESPONSE_PAGE_TYPE = 'rsvp_response';
 export const REGISTRATION_PAGE_TYPE = 'rsvp_registration';
 
-/** Mirrors the CMS id formula, negated: -((epoch_s - offset) * 100000 + rand16). */
-const CMS_ID_EPOCH_OFFSET = 1563741060;
-
-function mintSubmissionId(): number {
-  const seconds = Math.floor(Date.now() / 1000) - CMS_ID_EPOCH_OFFSET;
-  const random = crypto.getRandomValues(new Uint16Array(1))[0];
-  return -(seconds * 100000 + random);
-}
-
 export interface ResponseSubmission {
   guest: CmsPage;
-  eventId: number;
-  listId: number;
+  event: CmsPage;
+  list: CmsPage;
   edmId: PageRef | null;
   status: string;
   plusGuests: number;
@@ -48,7 +41,7 @@ export interface ResponseSubmission {
 
 export interface RegistrationSubmission {
   event: CmsPage;
-  edmId: number | null;
+  edmId: string;
   fields: {
     name: string;
     firstName: string;
@@ -68,13 +61,13 @@ export async function insertResponse(db: D1Database, submission: ResponseSubmiss
   await insertSubmission(db, {
     pageType: RESPONSE_PAGE_TYPE,
     name: `${submission.guest.name} — ${submission.status}`,
-    slug: `response-${submission.guest.id}-${Date.now()}`,
-    parentId: submission.guest.id,
+    slug: `response-${submission.guest.uuid}-${Date.now()}`,
+    parent: submission.guest,
     lect: {
       _type: RESPONSE_PAGE_TYPE,
       guest_uuid: submission.guest.uuid,
-      event_id: String(submission.eventId),
-      list_id: String(submission.listId),
+      event_id: submission.event.uuid,
+      list_id: submission.list.uuid,
       edm_id: submission.edmId === null ? '' : String(submission.edmId),
       status: submission.status,
       plus_guests: String(submission.plusGuests),
@@ -91,12 +84,12 @@ export async function insertRegistration(db: D1Database, submission: Registratio
   await insertSubmission(db, {
     pageType: REGISTRATION_PAGE_TYPE,
     name: submission.fields.name,
-    slug: `registration-${submission.event.id}-${Date.now()}`,
-    parentId: submission.event.id,
+    slug: `registration-${submission.event.uuid}-${Date.now()}`,
+    parent: submission.event,
     lect: {
       _type: REGISTRATION_PAGE_TYPE,
-      event_id: String(submission.event.id),
-      edm_id: submission.edmId === null ? '' : String(submission.edmId),
+      event_id: submission.event.uuid,
+      edm_id: submission.edmId,
       name: submission.fields.name,
       first_name: submission.fields.firstName,
       last_name: submission.fields.lastName,
@@ -116,16 +109,16 @@ interface SubmissionRow {
   pageType: string;
   name: string;
   slug: string;
-  parentId: number;
+  parent: CmsPage;
   lect: Record<string, unknown>;
 }
 
 async function insertSubmission(db: D1Database, row: SubmissionRow): Promise<void> {
   await db.prepare(
-    `INSERT INTO pages (id, name, slug, weight, page_type, lect, page_id)
-     VALUES (?, ?, ?, 5, ?, ?, ?)`,
+    `INSERT INTO pages (name, slug, weight, page_type, lect, page_id, parent_uuid)
+     VALUES (?, ?, 5, ?, ?, ?, ?)`,
   )
-    .bind(mintSubmissionId(), row.name, row.slug, row.pageType, JSON.stringify(row.lect), row.parentId)
+    .bind(row.name, row.slug, row.pageType, JSON.stringify(row.lect), row.parent.id, row.parent.uuid)
     .run();
 }
 
@@ -134,7 +127,7 @@ export async function latestResponse(db: D1Database, guestId: number): Promise<R
   const row = await db.prepare(
     `SELECT lect FROM pages
      WHERE page_type = ? AND page_id = ?
-     ORDER BY created_at DESC, id ASC
+     ORDER BY created_at DESC, rowid DESC
      LIMIT 1`,
   )
     .bind(RESPONSE_PAGE_TYPE, guestId)
