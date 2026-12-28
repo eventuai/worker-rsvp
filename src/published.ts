@@ -36,11 +36,28 @@ interface LivePageRow {
 const PAGE_COLUMNS =
   'id, uuid, created_at, updated_at, name, slug, weight, start, end, timezone, page_type, lect, page_id';
 
-/** One published page by id, mapped to the CmsPage shape the lect helpers read. */
-export async function getPublishedPage(db: D1Database, id: number): Promise<CmsPage | null> {
+/** How a link or a pointer names a page: by its uuid, or by its id in links and
+ *  content made before uuids. The CMS protocol calls ids internal; read both. */
+export type PageRef = number | string;
+
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+export function pageRef(value: unknown): PageRef | null {
+  if (typeof value === 'string' && UUID.test(value)) return value;
+  const id = typeof value === 'number' ? value : Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+/** Whether a pointer value names this page, in either form. */
+export function refersTo(value: string, page: CmsPage): boolean {
+  return value !== '' && (value === String(page.id) || value === page.uuid);
+}
+
+/** One published page by id or uuid, mapped to the CmsPage shape the lect helpers read. */
+export async function getPublishedPage(db: D1Database, ref: PageRef): Promise<CmsPage | null> {
   const row = await db
-    .prepare(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ? LIMIT 1`)
-    .bind(id)
+    .prepare(`SELECT ${PAGE_COLUMNS} FROM pages WHERE ${typeof ref === 'number' ? 'id' : 'uuid'} = ? LIMIT 1`)
+    .bind(ref)
     .first<LivePageRow>();
   return row ? rowToPage(row) : null;
 }
@@ -63,17 +80,23 @@ export async function getPublishedPagesByType(db: D1Database, pageType: string):
   return results.map(rowToPage);
 }
 
-/** Several published pages by id in one query. Missing ids are absent from the map. */
-export async function getPublishedPages(db: D1Database, ids: number[]): Promise<Map<number, CmsPage>> {
-  const unique = [...new Set(ids)];
-  const pages = new Map<number, CmsPage>();
+/** Several published pages by id or uuid in one query. Missing ones are absent from the map. */
+export async function getPublishedPages(db: D1Database, refs: PageRef[]): Promise<Map<PageRef, CmsPage>> {
+  const unique = [...new Set(refs)];
+  const pages = new Map<PageRef, CmsPage>();
   if (!unique.length) return pages;
-  const placeholders = unique.map(() => '?').join(', ');
+  const ids = unique.filter((ref) => typeof ref === 'number');
+  const uuids = unique.filter((ref) => typeof ref === 'string');
+  const marks = (list: PageRef[]): string => list.map(() => '?').join(', ');
   const { results } = await db
-    .prepare(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id IN (${placeholders})`)
-    .bind(...unique)
+    .prepare(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id IN (${marks(ids)}) OR uuid IN (${marks(uuids)})`)
+    .bind(...ids, ...uuids)
     .all<LivePageRow>();
-  for (const row of results) pages.set(row.id, rowToPage(row));
+  for (const row of results) {
+    const page = rowToPage(row);
+    pages.set(page.id, page);
+    pages.set(page.uuid, page);
+  }
   return pages;
 }
 

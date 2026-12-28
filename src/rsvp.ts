@@ -35,7 +35,7 @@ import {
   latestResponse,
 } from './submissions';
 import { signPayload, verifyPayload } from './crypto';
-import { getPublishedPage, getPublishedPageBySlug, getPublishedPages, type PublishedEnv } from './published';
+import { getPublishedPage, getPublishedPageBySlug, getPublishedPages, pageRef, refersTo, type PageRef, type PublishedEnv } from './published';
 import { qrSvg } from './qr';
 import { renderLiquid } from './templates/liquid';
 import { applyTemplateTokens, defaultGuestTokens, guestTokens, safeHtml } from './tokens';
@@ -99,28 +99,29 @@ export async function handleRsvp(request: Request, env: RsvpEnv, url: URL): Prom
     });
   }
 
-  const eventId = pageId(path[1]);
-  const listId = pageId(path[2]);
-  const guestId = pageId(path[3]);
+  const eventRef = pageRef(path[1]);
+  const listRef = pageRef(path[2]);
+  const guestRef = pageRef(path[3]);
   const signature = path[4] ?? '';
-  if (!eventId || !listId || !guestId || !signature || !env.EVENTS_SIGN_KEY) return new Response('not found', { status: 404 });
-  const payload = `rsvp:${eventId}:${listId}:${guestId}`;
+  if (!eventRef || !listRef || !guestRef || !signature || !env.EVENTS_SIGN_KEY) return new Response('not found', { status: 404 });
+  const payload = `rsvp:${eventRef}:${listRef}:${guestRef}`;
   if (!(await verifyPayload(env.EVENTS_SIGN_KEY, payload, signature))) return new Response('not found', { status: 404 });
 
   // Published data only — no draft/Plugin API reads on the public GET path.
   if (!env.PUBLISHED_DB) return new Response('server misconfigured', { status: 500 });
-  const pages = await getPublishedPages(env.PUBLISHED_DB, [eventId, listId, guestId]);
-  const event = pages.get(eventId);
-  const list = pages.get(listId);
-  const guest = pages.get(guestId);
-  if (!event || !list || !guest || !validContext(event, list, guest, eventId, listId)) {
+  const pages = await getPublishedPages(env.PUBLISHED_DB, [eventRef, listRef, guestRef]);
+  const event = pages.get(eventRef);
+  const list = pages.get(listRef);
+  const guest = pages.get(guestRef);
+  if (!event || !list || !guest || !validContext(event, list, guest)) {
     return new Response('not found', { status: 404 });
   }
 
   const preferred = attr(guest.lect, 'prefer_language').toLowerCase();
   const language = urlLanguage || (RSVP_LANGUAGES.includes(preferred) ? preferred : '') || DEFAULT_LANGUAGE;
   const languagePrefix = urlLanguage ? `/${urlLanguage}` : '';
-  const edm = await resolveEdm(env.PUBLISHED_DB, url, list, eventId);
+  const linked = await linkedEdm(env.PUBLISHED_DB, url);
+  const edm = await resolveEdm(env.PUBLISHED_DB, linked, list, event);
 
   // A guest-specific confirmation stays on the signed RSVP URL so the QR
   // cannot be guessed from the generic /rsvp/thank-you route. The stored
@@ -132,33 +133,43 @@ export async function handleRsvp(request: Request, env: RsvpEnv, url: URL): Prom
   }
 
   if (request.method === 'POST') {
-    return submitRsvp(request, env, url, guest, eventId, listId, language, languagePrefix, responseState);
+    return submitRsvp(request, env, url, guest, event.id, list.id, linked, language, languagePrefix, responseState);
   }
 
   // Already responded → straight to thank-you, unless the guest allows refills.
   // Response rows are the source of truth (the published guest row only picks
   // up a response after ingest + republish); the guest lect is the fallback.
-  if (responseState.status && !refillAllowed(guest, responseState.latest, refillScope(url))) {
+  if (responseState.status && !refillAllowed(guest, responseState.latest, linked)) {
     return guestThankYouRedirect(url, responseState.status);
   }
 
-  return rsvpForm(env, url, { event, list, guest, edm, eventId, listId, language, latest: responseState.latest });
+  return rsvpForm(env, url, { event, list, guest, edm, eventId: event.id, listId: list.id, language, latest: responseState.latest });
 }
 
 // ── EDM resolution ─────────────────────────────────────────────────────────────
+
+/** The link's `?edm=`: what it says, and the published page it names, if any. */
+interface LinkedEdm {
+  ref: PageRef | null;
+  page: CmsPage | null;
+}
+
+async function linkedEdm(db: D1Database, url: URL): Promise<LinkedEdm> {
+  const ref = pageRef(url.searchParams.get('edm'));
+  return { ref, page: ref ? await getPublishedPage(db, ref) : null };
+}
 
 /**
  * The EDM whose `rsvp-*` blocks define this form: the link's `?edm=` (every
  * emailed RSVP link carries the sending EDM) or the list's assigned `edm`
  * pointer. Either way it must be a published `edm` page of this event.
  */
-async function resolveEdm(db: D1Database, url: URL, list: CmsPage, eventId: number): Promise<CmsPage | null> {
-  for (const candidate of [pageId(url.searchParams.get('edm')), pageId(pointer(list.lect, 'edm'))]) {
-    if (!candidate) continue;
-    const edm = await getPublishedPage(db, candidate);
-    if (edm && edm.page_type === 'edm' && edmBelongsToEvent(edm, eventId)) return edm;
-  }
-  return null;
+async function resolveEdm(db: D1Database, linked: LinkedEdm, list: CmsPage, event: CmsPage): Promise<CmsPage | null> {
+  const usable = (edm: CmsPage | null): edm is CmsPage => edm?.page_type === 'edm' && edmBelongsToEvent(edm, event);
+  if (usable(linked.page)) return linked.page;
+  const assigned = pageRef(pointer(list.lect, 'edm'));
+  const edm = assigned ? await getPublishedPage(db, assigned) : null;
+  return usable(edm) ? edm : null;
 }
 
 // ── Form rendering ─────────────────────────────────────────────────────────────
@@ -251,7 +262,7 @@ async function previewRsvp(env: RsvpEnv, url: URL, route: PreviewRoute): Promise
     getPublishedPageByRef(env.PUBLISHED_DB, 'event', route.eventRef),
     getPublishedPageByRef(env.PUBLISHED_DB, 'edm', route.edmRef),
   ]);
-  if (!event || !edm || !edmBelongsToEvent(edm, event.id)) {
+  if (!event || !edm || !edmBelongsToEvent(edm, event)) {
     return new Response('not found', { status: 404 });
   }
 
@@ -313,7 +324,7 @@ async function publicRegistration(
     getPublishedPageByRef(env.PUBLISHED_DB, 'event', route.eventRef),
     getPublishedPageByRef(env.PUBLISHED_DB, 'edm', route.edmRef),
   ]);
-  if (!event || !edm || !edmBelongsToEvent(edm, event.id)) return new Response('not found', { status: 404 });
+  if (!event || !edm || !edmBelongsToEvent(edm, event)) return new Response('not found', { status: 404 });
 
   if (request.method === 'POST') return submitPublicRegistration(request, env, url, event, edm, route.language, route.languagePrefix);
 
@@ -710,6 +721,7 @@ async function submitRsvp(
   guest: CmsPage,
   eventId: number,
   listId: number,
+  linked: LinkedEdm,
   language: string,
   languagePrefix: string,
   responseState: GuestResponseState,
@@ -720,7 +732,7 @@ async function submitRsvp(
   // Honeypot filled → a bot. Pretend success, store nothing.
   if (honeypotFilled(form)) return redirect(url, `${languagePrefix}/rsvp/thank-you`, { status });
 
-  if (responseState.status && !refillAllowed(guest, responseState.latest, refillScope(url))) {
+  if (responseState.status && !refillAllowed(guest, responseState.latest, linked)) {
     return guestThankYouRedirect(url, responseState.status);
   }
 
@@ -737,7 +749,7 @@ async function submitRsvp(
     guest,
     eventId,
     listId,
-    edmId: pageId(url.searchParams.get('edm')),
+    edmId: linked.page?.id ?? linked.ref,
     status,
     plusGuests: Number.isFinite(plusGuests) ? plusGuests : 0,
     message,
@@ -903,24 +915,24 @@ async function getPublishedPageByRef(db: D1Database, pageType: string, ref: stri
   const value = ref.trim();
   if (!value) return null;
 
-  const id = pageId(value);
-  if (id) {
-    const page = await getPublishedPage(db, id);
+  const named = pageRef(value);
+  if (named) {
+    const page = await getPublishedPage(db, named);
     if (page?.page_type === pageType) return page;
   }
 
   return getPublishedPageBySlug(db, pageType, value);
 }
 
-function validContext(event: CmsPage, list: CmsPage, guest: CmsPage, eventId: number, listId: number): boolean {
+function validContext(event: CmsPage, list: CmsPage, guest: CmsPage): boolean {
   return event.page_type === 'event'
     // The list belongs to the event via its `event` pointer (not parent page).
-    && list.page_type === 'mail_list' && pointer(list.lect, 'event') === String(eventId)
-    && guest.page_type === 'guest' && guest.page_id === listId;
+    && list.page_type === 'mail_list' && refersTo(pointer(list.lect, 'event'), event)
+    && guest.page_type === 'guest' && guest.page_id === list.id;
 }
 
-function edmBelongsToEvent(edm: CmsPage, eventId: number): boolean {
-  return pointer(edm.lect, 'event') === String(eventId) || edm.page_id === eventId;
+export function edmBelongsToEvent(edm: CmsPage, event: CmsPage): boolean {
+  return refersTo(pointer(edm.lect, 'event'), event) || edm.page_id === event.id;
 }
 
 /**
@@ -935,20 +947,16 @@ function realResponses(guest: CmsPage): Array<Record<string, unknown>> {
 }
 
 /**
- * Which eDM a refill permission applies to. Mirrors the id stored on the
- * response row (`edm_id`), so `latest` covers a link that carried no `?edm=`.
- */
-function refillScope(url: URL): string {
-  return String(pageId(url.searchParams.get('edm')) ?? '') || 'latest';
-}
-
-/**
  * The guest's `refill` rows list the eDMs an admin re-opened — any number of
  * them, but only those: a re-open never applies to every eDM the guest was
- * sent. Each row is consumed by its own eDM's next response.
+ * sent. Each row is consumed by its own eDM's next response. A row names its
+ * eDM by id or uuid; `latest` covers a link that carried no `?edm=`.
  */
-function allowRefill(guest: CmsPage, scope: string): boolean {
-  return items(guest.lect, 'refill').some((entry) => String(entry.edm ?? '').trim() === scope);
+function allowRefill(guest: CmsPage, { ref, page }: LinkedEdm): boolean {
+  return items(guest.lect, 'refill').some((entry) => {
+    const scope = String(entry.edm ?? '').trim();
+    return scope === String(ref ?? 'latest') || (page !== null && refersTo(scope, page));
+  });
 }
 
 /**
@@ -956,8 +964,8 @@ function allowRefill(guest: CmsPage, scope: string): boolean {
  * guest after the previous response; the next response is then newer than the
  * guest and immediately closes it, without waiting for CMS ingestion.
  */
-function refillAllowed(guest: CmsPage, latest: Record<string, unknown> | null, scope: string): boolean {
-  if (!allowRefill(guest, scope)) return false;
+function refillAllowed(guest: CmsPage, latest: Record<string, unknown> | null, linked: LinkedEdm): boolean {
+  if (!allowRefill(guest, linked)) return false;
   if (!latest) return true;
 
   const submittedAt = parsedTimestamp(String(latest.submitted_at ?? ''));
@@ -998,9 +1006,4 @@ function redirect(url: URL, path: string, params: Record<string, string> = {}): 
   const target = new URL(path, url.origin);
   for (const [key, value] of Object.entries(params)) target.searchParams.set(key, value);
   return new Response(null, { status: 303, headers: { Location: target.toString() } });
-}
-
-function pageId(value: unknown): number | null {
-  const id = typeof value === 'number' ? value : Number(value);
-  return Number.isInteger(id) && id > 0 ? id : null;
 }

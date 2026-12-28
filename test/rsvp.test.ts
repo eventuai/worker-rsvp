@@ -41,6 +41,7 @@ function views(): Fetcher {
 
 interface SeedPage {
   id: number;
+  uuid?: string;
   page_type: string;
   name?: string;
   slug?: string;
@@ -123,7 +124,7 @@ function publishedDb(pages: SeedPage[]): FakePublishedDb {
             ? rows.filter((row) => row.page_type === values[0] && row.slug === values[1])
             : sql.includes('WHERE page_type = ?')
               ? rows.filter((row) => row.page_type === values[0])
-            : rows.filter((row) => values.includes(row.id));
+            : rows.filter((row) => values.includes(row.id) || values.includes(row.uuid));
           return {
             async first() { return matched[0] ?? null; },
             async all() { return { results: matched }; },
@@ -980,6 +981,93 @@ describe('public RSVP form (EDM-driven, published data)', () => {
 
     expect(response.status).toBe(303);
     expect(db.inserts.length).toBe(0);
+  });
+});
+
+// Links and pointers name pages by uuid, or by id when they were made earlier.
+describe('uuids beside ids', () => {
+  const uuid = (id: number): string => `5b1f0c52-3a5e-4c1e-9d55-${String(id).padStart(12, '0')}`;
+  const REFILL = {
+    plus_guests: '0',
+    response: [{ status: 'confirmed', date: '2026-06-01', message: '' }],
+  };
+
+  function uuidSeed(form: 'id' | 'uuid', overrides: Parameters<typeof seed>[0] = {}): SeedPage[] {
+    const name = (id: number): string => form === 'uuid' ? uuid(id) : String(id);
+    return seed({ ...overrides, listLect: { _pointers: { event: name(7), edm: name(30) } } }).map((page) => ({
+      ...page,
+      uuid: uuid(page.id),
+      ...(page.id === 30 ? { lect: { ...page.lect, _pointers: { event: name(7) } } } : {}),
+    }));
+  }
+
+  async function link(...refs: Array<number | string>): Promise<string> {
+    return `/rsvp/${refs.join('/')}/${await signPayload(SIGN_KEY, `rsvp:${refs.join(':')}`)}`;
+  }
+
+  it.each(['id', 'uuid'] as const)('opens every kind of link when pointers hold an %s', async (form) => {
+    noCmsFetch();
+    const db = publishedDb(uuidSeed(form));
+    for (const refs of [[7, 8, 9], [uuid(7), uuid(8), uuid(9)], [7, uuid(8), 9]]) {
+      const response = await site.fetch(request(await link(...refs)), env(db));
+      expect(response.status).toBe(200);
+      // The list's EDM pointer resolves in both forms too.
+      expect(await response.text()).toContain('Dear Ada Lovelace');
+    }
+  });
+
+  it('signs the link text, so an id cannot be exchanged for the uuid', async () => {
+    noCmsFetch();
+    const db = publishedDb(uuidSeed('uuid'));
+    const signature = (await link(7, 8, 9)).split('/').pop();
+    expect((await site.fetch(request(`/rsvp/7/8/${uuid(9)}/${signature}`), env(db))).status).toBe(404);
+    expect((await site.fetch(request(await link(uuid(7), uuid(8), uuid(99))), env(db))).status).toBe(404);
+  });
+
+  it('refuses a guest, list or event that do not belong together', async () => {
+    noCmsFetch();
+    const db = publishedDb([...uuidSeed('uuid'), { id: 10, uuid: uuid(10), page_type: 'mail_list', lect: { _pointers: { event: uuid(99) } } }]);
+    expect((await site.fetch(request(await link(uuid(7), uuid(10), uuid(9))), env(db))).status).toBe(404);
+  });
+
+  it('stores ids for a uuid link, which the events plugin still expects', async () => {
+    noCmsFetch();
+    const db = publishedDb(uuidSeed('uuid'));
+    const response = await site.fetch(request(`${await link(uuid(7), uuid(8), uuid(9))}?edm=${uuid(30)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ status: 'confirmed' }),
+    }), env(db));
+    expect(response.status).toBe(303);
+    expect(db.inserts).toHaveLength(1);
+    expect(db.inserts[0]).toMatchObject({ page_id: 9, lect: { event_id: '7', list_id: '8', edm_id: '30' } });
+  });
+
+  it.each([['30', uuid(30)], [uuid(30), '30'], [uuid(30), uuid(30)]])('re-opens refill for eDM %s from ?edm=%s', async (scope, edm) => {
+    noCmsFetch();
+    const db = publishedDb(uuidSeed('uuid', { guestLect: { ...REFILL, refill: [{ edm: scope }] } }));
+    const path = await link(uuid(7), uuid(8), uuid(9));
+    expect((await site.fetch(request(`${path}?edm=${edm}`), env(db))).status).toBe(200);
+    expect((await site.fetch(request(`${path}?edm=${uuid(31)}`), env(db))).status).toBe(303);
+    expect((await site.fetch(request(path), env(db))).status).toBe(303);
+  });
+
+  it('opens public forms, previews and the homepage with uuids', async () => {
+    noCmsFetch();
+    const db = publishedDb(uuidSeed('uuid'));
+    expect((await site.fetch(request(`/rsvp/${uuid(7)}/${uuid(30)}/new`), env(db))).status).toBe(200);
+    expect((await site.fetch(request(`/rsvp/${uuid(7)}/${uuid(30)}/preview`), env(db))).status).toBe(200);
+    expect(await (await site.fetch(request('/'), env(db))).text()).toContain('/rsvp/launch-night/invite/new');
+  });
+
+  it('opens unsubscribe links by uuid, for the right list only', async () => {
+    noCmsFetch();
+    const db = publishedDb([...uuidSeed('uuid'), { id: 10, uuid: uuid(10), page_type: 'mail_list' }]);
+    const path = async (list: string): Promise<string> =>
+      `/unsubscribe/${list}/${uuid(9)}/${await signPayload(SIGN_KEY, `unsub:${list}:${uuid(9)}`)}`;
+    expect((await site.fetch(request(await path(uuid(8))), env(db))).status).toBe(200);
+    expect((await site.fetch(request(await path(uuid(10))), env(db))).status).toBe(404);
+    expect((await site.fetch(request(await path(uuid(99))), env(db))).status).toBe(404);
   });
 });
 

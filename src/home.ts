@@ -1,6 +1,6 @@
 import { blocks, localized, pointer, type CmsPage } from './cms';
 import { getPublishedPagesByType, type PublishedEnv } from './published';
-import { RSVP_LANGUAGES } from './rsvp';
+import { edmBelongsToEvent, RSVP_LANGUAGES } from './rsvp';
 import { renderLiquid } from './templates/liquid';
 
 interface HomeEnv extends PublishedEnv {
@@ -20,7 +20,7 @@ export async function handleHome(env: HomeEnv, url: URL): Promise<Response | nul
   const prefix = language === 'en' ? '/en' : `/${language}`;
   const eventRows = events.map((event) => {
     const forms = edms
-      .filter((edm) => edmBelongsToEvent(edm, event.id))
+      .filter((edm) => edmBelongsToEvent(edm, event))
       .map((edm) => ({
         id: edm.id,
         name: localized(edm.lect, 'subject', language) || edm.name,
@@ -61,8 +61,4 @@ export async function handleHome(env: HomeEnv, url: URL): Promise<Response | nul
 
 function hasPublicForm(edm: CmsPage): boolean {
   return blocks(edm.lect).some((block) => String(block._type ?? '') === 'rsvp-public-form');
-}
-
-function edmBelongsToEvent(edm: CmsPage, eventId: number): boolean {
-  return pointer(edm.lect, 'event') === String(eventId) || edm.page_id === eventId;
 }

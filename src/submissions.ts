@@ -19,6 +19,7 @@
 // ============================================================
 
 import type { CmsPage } from './cms';
+import type { PageRef } from './published';
 
 export const RESPONSE_PAGE_TYPE = 'rsvp_response';
 export const REGISTRATION_PAGE_TYPE = 'rsvp_registration';
@@ -36,7 +37,7 @@ export interface ResponseSubmission {
   guest: CmsPage;
   eventId: number;
   listId: number;
-  edmId: number | null;
+  edmId: PageRef | null;
   status: string;
   plusGuests: number;
   message: string;

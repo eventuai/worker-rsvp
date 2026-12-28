@@ -122,6 +122,17 @@ describe('checkout submit', () => {
     });
   });
 
+  it('relays uuids as they are in the link', async () => {
+    const uuid = '5b1f0c52-3a5e-4c1e-9d55-6f2f6d0c7a11';
+    const calls = stubPlugin({ '/api/orders': () => Response.json({ order_url: 'https://rsvp.test/ticket/order/A/b' }) });
+    await site.fetch(request(`/ticket/buy/11/${uuid}/33/${SIG}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ ticket_type_id: uuid, quantity: '1' }),
+    }), env());
+    expect(calls[0].body).toMatchObject({ event_id: 11, list_id: uuid, guest_id: 33, ticket_type_id: uuid });
+  });
+
   it('redirects to the order page for offline orders', async () => {
     stubPlugin({
       '/api/orders': () => Response.json({ order_code: 'TABC', order_url: 'https://rsvp.test/ticket/order/TABC/x' }),

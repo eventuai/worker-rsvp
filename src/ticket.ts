@@ -12,6 +12,7 @@
 //   GET  /ticket/order/:code/:sig                     status / offline instructions / e-ticket QR
 // ============================================================
 
+import { pageRef } from './published';
 import { qrSvg } from './qr';
 import { renderLiquid } from './templates/liquid';
 
@@ -132,11 +133,11 @@ async function submitOrder(request: Request, env: TicketEnv, params: BuyParams):
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      event_id: Number(params.eventId),
-      list_id: Number(params.listId),
-      guest_id: Number(params.guestId),
+      event_id: pageRef(params.eventId),
+      list_id: pageRef(params.listId),
+      guest_id: pageRef(params.guestId),
       sig: params.signature,
-      ticket_type_id: Number(form.ticket_type_id),
+      ticket_type_id: pageRef(form.ticket_type_id),
       quantity: Number(form.quantity),
       promo_code: form.promo_code,
       payment_method: form.payment_method,

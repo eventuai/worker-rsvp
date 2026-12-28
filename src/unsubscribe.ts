@@ -12,7 +12,7 @@
 
 import { CmsClient, attr, type CmsPage } from './cms';
 import { verifyPayload } from './crypto';
-import { getPublishedPage } from './published';
+import { getPublishedPage, pageRef } from './published';
 import { renderLiquid } from './templates/liquid';
 import type { RsvpEnv } from './rsvp';
 
@@ -22,8 +22,8 @@ export async function handleUnsubscribe(request: Request, env: RsvpEnv, url: URL
   const path = url.pathname.split('/').filter(Boolean);
   if (path[0] !== 'unsubscribe') return null;
 
-  const listId = pageId(path[1]);
-  const guestId = pageId(path[2]);
+  const listId = pageRef(path[1]);
+  const guestId = pageRef(path[2]);
   const signature = path[3] ?? '';
   if (!listId || !guestId || !signature || !env.EVENTS_SIGN_KEY) return new Response('not found', { status: 404 });
   if (!(await verifyPayload(env.EVENTS_SIGN_KEY, `unsub:${listId}:${guestId}`, signature))) {
@@ -32,7 +32,8 @@ export async function handleUnsubscribe(request: Request, env: RsvpEnv, url: URL
 
   if (!env.PUBLISHED_DB) return new Response('server misconfigured', { status: 500 });
   const guest = await getPublishedPage(env.PUBLISHED_DB, guestId);
-  if (!guest || guest.page_type !== 'guest' || guest.page_id !== listId) {
+  const listRowId = typeof listId === 'number' ? listId : (await getPublishedPage(env.PUBLISHED_DB, listId))?.id;
+  if (!guest || guest.page_type !== 'guest' || !listRowId || guest.page_id !== listRowId) {
     return new Response('not found', { status: 404 });
   }
 
@@ -72,9 +73,4 @@ function maskEmail(email: string): string {
 function truthy(value: string): boolean {
   const normalized = value.trim().toLowerCase();
   return normalized === '1' || normalized === 'yes' || normalized === 'true';
-}
-
-function pageId(value: unknown): number | null {
-  const id = typeof value === 'number' ? value : Number(value);
-  return Number.isInteger(id) && id > 0 ? id : null;
 }
